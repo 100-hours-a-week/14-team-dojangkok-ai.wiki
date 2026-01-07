@@ -89,6 +89,39 @@ cross_checking | 계약서-등기부 비교
 easy_contract_generating | 쉬운 계약서 생성
 finalizing | 결과 정리
 
+### 5.3 문서 분석 Job 상태 조회 응답 스키마
+
+**GET `/api/ai/jobs/{job_id}`**
+
+```json
+{
+  "job_id": "job_a1b2c3",
+  "status": "processing",
+  "progress": {
+    "stage": "analyzing_contract",
+    "percent": 70,
+    "message": "계약서 분석 진행 중"
+  }
+}
+
+```
+
+### 5.4 문서 분석 오류(요청 단계) 응답 스키마
+
+문서 분석 요청이 유효하지 않은 경우 Job을 생성하지 않고 즉시 오류를 반환한다.
+
+```json
+{
+  "error": {
+    "code": "INVALID_INPUT",
+    "message": "documents 필드가 비어 있습니다.",
+    "detail": { "field": "documents" }
+  }
+}
+
+```
+
+---
 
 <hr>
 <h2>12. 비동기 처리 구조</h2>
