@@ -75,6 +75,20 @@ processing | 처리 중
 succeeded | 성공(완료)
 failed | 실패
 
+<h3>5.2 Job 단계(stage)</h3>
+
+stage | 설명
+-- | --
+validating | 입력 검증
+fetching_files | 파일 조회
+extracting_text | PDF 텍스트 추출
+ocr | OCR 수행
+analyzing_contract | 계약서 분석
+analyzing_registry | 등기부등본 분석
+cross_checking | 계약서-등기부 비교
+easy_contract_generating | 쉬운 계약서 생성
+finalizing | 결과 정리
+
 
 <hr>
 <h2>12. 비동기 처리 구조</h2>
@@ -92,4 +106,4 @@ failed | 실패
 <li>oauth2.0 jwt</li>
 <li>Client는 Model API 직접 접근 불가</li>
 </ul>
-<!-- notionvc: e55c1070-1c13-4fd7-bfb7-e7bd3bc2432f -->
+<!-- notionvc: 404d66f2-587f-4d09-8f3f-afc4eb9c19b2 -->
