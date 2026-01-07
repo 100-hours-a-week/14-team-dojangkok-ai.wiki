@@ -89,39 +89,211 @@ cross_checking | 계약서-등기부 비교
 easy_contract_generating | 쉬운 계약서 생성
 finalizing | 결과 정리
 
-### 5.3 문서 분석 Job 상태 조회 응답 스키마
 
-**GET `/api/ai/jobs/{job_id}`**
-
-```json
-{
-  "job_id": "job_a1b2c3",
-  "status": "processing",
-  "progress": {
-    "stage": "analyzing_contract",
-    "percent": 70,
-    "message": "계약서 분석 진행 중"
+<h3>5.3 문서 분석 Job 상태 조회 응답 스키마</h3>
+<p><strong>GET <code>/api/ai/jobs/{job_id}</code></strong></p>
+<pre><code class="language-json">{
+  &quot;job_id&quot;: &quot;job_a1b2c3&quot;,
+  &quot;status&quot;: &quot;processing&quot;,
+  &quot;progress&quot;: {
+    &quot;stage&quot;: &quot;analyzing_contract&quot;,
+    &quot;percent&quot;: 70,
+    &quot;message&quot;: &quot;계약서 분석 진행 중&quot;
   }
 }
 
+</code></pre>
+<h3>5.4 문서 분석 오류(요청 단계) 응답 스키마</h3>
+<p>문서 분석 요청이 유효하지 않은 경우 Job을 생성하지 않고 즉시 오류를 반환한다.</p>
+<pre><code class="language-json">{
+  &quot;error&quot;: {
+    &quot;code&quot;: &quot;INVALID_INPUT&quot;,
+    &quot;message&quot;: &quot;documents 필드가 비어 있습니다.&quot;,
+    &quot;detail&quot;: { &quot;field&quot;: &quot;documents&quot; }
+  }
+}
+
+</code></pre>
+<hr>
+<!-- notionvc: f17f1a45-3548-42b9-92e7-caf21cbd2db9 -->
+
+<h2>6. 엔드포인트 목록(통합)</h2>
+<h3>6.1 Job 엔드포인트</h3>
+
+Method | Endpoint | 설명
+-- | -- | --
+GET | /api/ai/jobs/{job_id} | Job 진행 상태 조회
+
+
+<hr>
+<!-- notionvc: b54b2c6e-cd56-455d-bf70-2b6986a36792 -->
+
+# 7. API 명세
+
+---
+
+## 7.1 문서 분석 + 쉬운 계약서 생성
+
+**POST `/api/ai/jobs`**
+
+### Request
+
+```json
+{
+  "case_id": "case_001",
+  "documents": [
+    { "type": "contract", "file_id": "file_123" },
+    { "type": "registry", "file_id": "file_456" },
+    { "type": "building_register", "file_id": "file_789" }
+  ]
+}
 ```
 
-### 5.4 문서 분석 오류(요청 단계) 응답 스키마
-
-문서 분석 요청이 유효하지 않은 경우 Job을 생성하지 않고 즉시 오류를 반환한다.
+### Response
 
 ```json
-{
-  "error": {
-    "code": "INVALID_INPUT",
-    "message": "documents 필드가 비어 있습니다.",
-    "detail": { "field": "documents" }
-  }
-}
-
+Content-Type: text/markdown; charset=utf-8
 ```
 
 ---
+
+---
+
+## 7.3 챗봇(Q&A) API
+
+### 7.3.3 질문/답변 생성
+
+**POST `/api/chat/{**easy_contract_id**}/messages**`
+
+### Request
+
+```json
+{
+  "message": {
+    "role": "user",
+    "content": "중도 해지하면 위약금이 꼭 발생하나요?"
+  },
+  "history": [
+	  {
+	    "role": "user",
+	    "content": "묵시적 갱신이 무엇인가요?"
+	  },
+	    {
+	    "role": "ai",
+	    "content": "묵시적 갱신은 주택 임대차 계약 만료 6개월 전부터 2개월 전까지 임대인과 임차인 양측이 계약 갱신 거절이나 조건 변경 통지를 하지 않으면, 이전과 동일한 조건으로 계약이 자동으로 연장되는 것입니다."
+	  },
+  ]
+}
+
+```
+
+### Response (succeeded)
+
+```json
+{
+  "answer": "계약서 특약에 중도해지 위약금 문구가 있어 ...",
+}
+```
+
+---
+
+## 7.4 개인 키워드 기반 체크리스트 생성 요청
+
+**POST `/api/checklists/jobs`**
+
+### Request
+
+```json
+{
+  "keywords": [
+	  "강아지를 키우고 있고 전세로 생각 중이에요.",
+	  "대출을 받아야 해서 근저당이 걱정.",
+	  "오래 살 예정이라 갱신도 중요해요.",
+	]
+}
+```
+
+### Response
+
+```json
+{
+  "checklists": [
+	  "계약서에 임대인 실명과 주민등록번호 일부가 정확히 기재되어 있는지 확인하세요.", 
+	  "임대차 기간과 입주일이 명확히 기재되어 있는지 확인하세요.", 
+	  "보증금 및 지급일이 명확한지 확인하세요.", 
+	  "반려동물 사육 가능 여부가 특약에 명시되어 있는지 확인하세요.", 
+	  "반려동물로 인한 원상복구 범위가 과도하지 않은지 확인하세요.", 
+	  "등기부등본상 근저당권 설정 여부 확인하세요.",
+  ]
+}
+```
+
+---
+
+
+<h2>8. 입력·출력 스키마(요약)</h2>
+<h3>8.1 문서 분석 요청 스키마</h3>
+
+필드 | 타입 | 필수 | 설명
+-- | -- | -- | --
+case_id | string | Y | 분석 단위 식별자
+documents | array | Y | 분석 대상 문서 목록
+documents[].type | string | Y | contract
+documents[].file_id | string | Y | 파일 저장소 식별자
+
+
+<h2>9. 오류 처리 정책</h2>
+<h3>9.1 요청 단계 오류(HTTP 오류)</h3>
+
+HTTP | code | 설명
+-- | -- | --
+400 | INVALID_INPUT | 요청 형식 오류
+401 | UNAUTHORIZED | 인증 실패
+403 | FORBIDDEN | 권한 없음
+404 | NOT_FOUND | 리소스 없음
+
+
+<h3>9.2 처리 단계 오류(Job 실패)</h3>
+<ul>
+<li><code>status = failed</code> 로 반환하며 <code>failure</code> 또는 <code>error</code> 필드 포함</li>
+</ul>
+<hr>
+<!-- notionvc: a8a824a6-1eba-456a-a315-4cdc7b768df5 -->
+
+## 10. 파이프라인 단계 정의
+
+- validating
+- fetching_files
+- extracting_text *(PDF 텍스트 레이어 추출)*
+- ocr *(필요 시에만 / 이미지는 항상)*
+- chunking
+- embedding
+- indexing
+- analyzing *(RAG 기반 LLM 분석 및 구조화)*
+- finalizing
+
+---
+
+## 11. 주요 오류 코드
+
+
+error_code | 설명 | retryable
+-- | -- | --
+FILE_FETCH_FAILED | 파일 조회 실패 | 원인에 따라
+OCR_FAILED | OCR 처리 실패 | true
+OCR_PROVIDER_TIMEOUT | OCR 시간 초과 | true
+EMBEDDING_FAILED | 임베딩 실패 | true
+VECTOR_DB_WRITE_FAILED | 벡터 DB 저장 실패 | true
+LLM_RATE_LIMITED | LLM 호출 제한 | true
+LLM_TIMEOUT | LLM 시간 초과 | true
+LLM_FAILED | LLM 처리 실패 | true
+PIPELINE_FAILED | 기타 오류 | false
+
+
+<!-- notionvc: 85ca56fa-ca21-45b8-9ea2-11d591a56ef1 -->
+
+---
+
 
 <hr>
 <h2>12. 비동기 처리 구조</h2>
@@ -139,4 +311,4 @@ finalizing | 결과 정리
 <li>oauth2.0 jwt</li>
 <li>Client는 Model API 직접 접근 불가</li>
 </ul>
-<!-- notionvc: 404d66f2-587f-4d09-8f3f-afc4eb9c19b2 -->
+<!-- notionvc: 2a3f6be9-9faa-48b0-8373-6b75f12e57e9 -->
