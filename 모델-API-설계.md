@@ -237,7 +237,7 @@ Content-Type: text/markdown; charset=utf-8
 }
 ```
 
-### GET `/**api/easycontract/{uuid}`
+### GET `/api/easycontract/{uuid}`
 
 - `{uuid}` 케이스의 최종 결과를 조회한다.
 
