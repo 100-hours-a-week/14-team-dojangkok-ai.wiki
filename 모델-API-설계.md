@@ -488,7 +488,7 @@ Content-Type: text/markdown; charset=utf-8
 | uuid | string | Y | 쉬운계약서 분석 UUID |
 | status | string | Y | `queued/processing/succeeded/failed` |
 | stage | string | N | 처리 단계 |
-| timestamp | string | Y | ISO-8601 |
+| timestamp | string | Y | 이벤트 발생 시간 |
 
 **예시**
 
