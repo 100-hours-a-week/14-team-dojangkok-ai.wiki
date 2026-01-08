@@ -1,19 +1,12 @@
+## 1. 설계 목표
 
-# **주택 임대차 계약 지원 서비스 – AI 분석 파이프라인 API**
+주택 임대차 계약 지원 서비스 도장콕에서 사용되는 모델 api를 설계한다. 본 서비스에서 AI를 활용한 기능은 다음과 같다. 
 
----
+- **쉬운계약서** 생성: OCR → 임베딩(RAG) → LLM
+- 계약서에 대한 질의응답 **챗봇**: 임베딩(RAG) → LLM
+- 라이프스타일 키워드 기반 계약 **체크리스트** 생성: 임베딩(RAG) → LLM
 
-## 1. 설계 목적
-
-본 과제에서는 주택 임대차 계약 지원 서비스에 사용되는 **OCR → 임베딩(RAG) → LLM 분석** 기능을 하나의 표준화된 **Model API**로 설계한다.
-
-본 API의 목적은 다음과 같다.
-
-- AI 모델 기능을 서비스 로직과 분리하여 **유지보수성과 확장성 확보**
-- 외부 모듈에서도 동일한 방식으로 모델을 호출할 수 있도록 **일관된 인터페이스 제공**
-- 문서 분석 결과를 **구조화된 데이터**로 반환하여 서비스 기능(쉬운 계약서, 체크리스트, 챗봇 등)을 안정적으로 구현
-
-본 API는 단순한 모델 호출이 아니라, **AI 기능을 서비스 아키텍처 안에 안정적으로 통합하기 위한 핵심 계층**이다.
+AI 모델 기능을 서비스 로직과 분리하여 **유지보수성과 확장성 확보하는 것**을 목표로 하였으며 단순한 모델 호출이 아니라, **AI 기능을 서비스 아키텍처 안에 안정적으로 통합하는 핵심 계층**으로써 설계를 진행하였다.
 
 ---
 
@@ -33,18 +26,18 @@
 [Model API]
    │  - OCR 및 텍스트 추출
    │  - 임베딩 생성 및 RAG 검색
-   │  - LLM 기반 분석 및 구조화
+   │  - LLM 기반 분석 및 생성
    ▼
 [Backend Server]
    │
    ▼
 [Client] (분석 결과 표시)
-
 ```
 
-- Client는 Model API를 직접 호출하지 않는다.
+- Client는 Model API를 **직접 호출하지 않는다**.
 - Model API는 AI 처리만 담당하여 서비스 코드와 분리된다.
-- 진행 상태는 **HTTP API가 아닌 Redis Pub/Sub 이벤트로 전달**된다.
+- 쉬운계약서 생성 과정에서의 진행 상태는 **HTTP API가 아닌 Redis Pub/Sub 이벤트로 전달**된다.
+- Redis에 진행 상태를 저장하여 구독자가 잠시 중단되어도 재동기화가 가능하게 한다.
 
 ---
 
@@ -52,159 +45,276 @@
 
 - 통신 방식: **RESTful API**
 - 처리 방식:
-    - **문서 분석**: 비동기 Job 기반
+    - **쉬운계약서**: 동기 처리(v1, v2 기준), 비동기 Job 기반(v3)
     - **챗봇 / 체크리스트**: 동기 처리
 - 데이터 형식: **JSON**
-- 문서 분석 Job
-    - Job 생성
-    - Job 진행 상태 조회
-    - Job 결과 조회
+- 쉬운 계약서 생성 시 진행 상태는 Redis를 활용하여 백엔드와 공유(v3 기준)
 
 ---
 
-## 4. PDF 텍스트 레이어 검사 및 OCR 스킵 정책
+## 4. 엔드포인트 목록
 
-PDF 업로드 시 먼저 **텍스트 레이어 추출(`extracting_text`)** 을 시도한다.
+### 4.1 쉬운 계약서 생성
 
-- 텍스트가 정상적으로 추출되면 → **OCR 생략**
-- 텍스트가 없거나 품질이 낮으면 → **OCR 수행**
-- 이미지 파일(JPG/PNG)은 → **항상 OCR 수행**
-
-이 정책을 통해 OCR 비용/시간을 절감한다.
-
----
-
-## 5. 문서 분석 Job 규약
-
-### 5.1 Job 상태(Status)
-
-| status | 설명 |
-| --- | --- |
-| queued | 큐 대기 |
-| processing | 처리 중 |
-| succeeded | 성공(완료) |
-| failed | 실패 |
-
-### 5.2 Job 단계(stage)
-
-| stage | 설명 |
-| --- | --- |
-| validating | 입력 검증 |
-| fetching_files | 파일 조회 |
-| extracting_text | PDF 텍스트 추출 |
-| ocr | OCR 수행 |
-| analyzing_contract | 계약서 분석 |
-| analyzing_registry | 등기부등본 분석 |
-| cross_checking | 계약서-등기부 비교 |
-| easy_contract_generating | 쉬운 계약서 생성 |
-| finalizing | 결과 정리 |
-
-### 5.3 문서 분석 Job 상태 조회 응답 스키마
-
-**GET `/api/ai/jobs/{job_id}`**
-
-```json
-{
-  "job_id": "job_a1b2c3",
-  "status": "processing",
-  "progress": {
-    "stage": "analyzing_contract",
-    "percent": 70,
-    "message": "계약서 분석 진행 중"
-  }
-}
-
-```
-
-### 5.4 문서 분석 오류(요청 단계) 응답 스키마
-
-문서 분석 요청이 유효하지 않은 경우 Job을 생성하지 않고 즉시 오류를 반환한다.
-
-```json
-{
-  "error": {
-    "code": "INVALID_INPUT",
-    "message": "documents 필드가 비어 있습니다.",
-    "detail": { "field": "documents" }
-  }
-}
-
-```
-
----
-
-## 6. 엔드포인트 목록(통합)
-
-### 6.1 Job 엔드포인트
+V1, V2 기준 (진행 상태 공유 X)
 
 | Method | Endpoint | 설명 |
 | --- | --- | --- |
-| GET | `/api/ai/jobs/{job_id}` | Job 진행 상태 조회 |
+| POST | `/api/easycontract/{uuid}` | 쉬운계약서 생성 요청 |
 
 ---
 
-### 6.2 문서 분석/쉬운 계약서 생성(Job)
+V3 기준 (진행 상태 공유 O)
 
 | Method | Endpoint | 설명 |
 | --- | --- | --- |
-| POST | `/api/ai/jobs` | 문서 분석 요청(Job 생성) |
+| POST | `/api/easycontract/{uuid}` | 쉬운계약서 생성 요청 |
+| GET | `/api/easycontract/{uuid}` | 쉬운계약서 결과 조회 |
 
 ---
 
-### 6.3 챗봇(Q&A)
+### 4.2 계약서 질의응답 챗봇
 
 | Method | Endpoint | 설명 |
 | --- | --- | --- |
-| POST | `/api/chat/{easy_contract_id}/messages` | 질문/답변 생성 |
+| POST | `/api/chat/{uuid}` | 질문/답변 생성 |
 
 ---
 
-### 6.4 개인 키워드 기반 체크리스트
+### 4.3 라이프스타일 키워드 기반 체크리스트
 
 | Method | Endpoint | 설명 |
 | --- | --- | --- |
-| POST | `/api/checklists/jobs` | 체크리스트 생성 요청 |
+| POST | `/api/checklists` | 체크리스트 생성 요청 |
 
 ---
 
-# 7. API 명세
+## 5. API 명세
 
----
+### 5.1. 쉬운 계약서 생성(V1, V2 기준)
 
-## 7.1 문서 분석 + 쉬운 계약서 생성
+### **POST** `/api/easycontract/{uuid}`
 
-**POST `/api/ai/jobs`**
+- `{uuid}`에 해당하는 케이스에 대해 업로드된 문서를 기반으로 OCR(필요 시) → LLM 분석 → 쉬운 계약서 마크다운을 생성하여 반환한다.
+- V1/V2에서는 진행 상태 공유 없이 요청 완료 시 최종 결과를 즉시 반환한다.
+
+**Path Parameters**
+
+- `uuid`: 쉬운계약서 식별자, String
 
 ### Request
 
-```json
-{
-  "case_id": "case_001",
-  "documents": [
-    { "type": "contract", "file_id": "file_123" },
-    { "type": "registry", "file_id": "file_456" },
-    { "type": "building_register", "file_id": "file_789" }
-  ]
-}
-```
+**Headers**
+
+- `Content-Type: multipart/form-data`
+
+**Form Fields**
+
+| 필드 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| files | file[] | Y | pdf/png/jpg 최대 5개 |
+| doc_types | string[] | Y | 각 파일의 타입 예: `contract`, `registry` (files와 같은 순서) |
+
+**예시**
+
+- `files`: contract.pdf, registry.pdf
+- `doc_types`: ["contract","registry"]
 
 ### Response
+
+- `200 OK`
 
 ```json
 Content-Type: text/markdown; charset=utf-8
 ```
 
----
+- `400 Bad Request` — 입력값 오류
+    - 파일 누락, 파일 개수 오류, 지원하지 않는 확장자, doc_types 길이 불일치
+    - `INVALID_INPUT` (필드 누락/형식 오류)
+    - `UNSUPPORTED_FILE_TYPE` (pdf/png/jpg 외 업로드)
+    - `DOC_TYPES_MISMATCH` (doc_types 길이 불일치)
+
+```json
+{
+  "error": {
+    "code": "INVALID_INPUT",
+    "message": "files는 1개 이상 5개 이하로 업로드해야 합니다."
+  }
+}
+```
+
+- `422 Unprocessable Entity` — 파라미터는 맞지만 의미적으로 처리 불가
+    - 손상된 PDF, 비어있는 파일, 암호화 PDF 등
+
+```json
+{
+  "error": {
+    "code": "UNPROCESSABLE_DOCUMENT",
+    "message": "문서를 처리할 수 없습니다. 파일이 손상되었거나 암호화되어 있을 수 있습니다."
+  }
+}
+```
+
+- `500 Accepted`
+
+```json
+{
+  "error": {
+    "code": "failed",
+    "message": "쉬운 계약서 생성 중 오류가 발생하였습니다."
+  }
+}
+```
 
 ---
 
-## 7.3 챗봇(Q&A) API
+### 5.2. 쉬운 계약서 생성(V3 기준)
 
-### 7.3.3 질문/답변 생성
+### **POST** `/api/easycontract/{uuid}`
 
-**POST `/api/chat/{**easy_contract_id**}/messages**`
+- `{uuid}` 케이스에 대해 분석 작업을 시작한다.
+- 진행 상태는 Redis(예: `ai:jobs:{uuid}:events`)로 발행된다.
+- 최종 결과는 `GET /api/easycontract/{uuid}`로 조회한다.
+
+**Path Parameters**
+
+- `uuid`: 쉬운계약서 식별자, String
 
 ### Request
+
+**Headers**
+
+- `Content-Type: multipart/form-data`
+
+**Form Fields**
+
+| 필드 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| files | file[] | Y | pdf/png/jpg 최대 5개 |
+| doc_types | string[] | Y | 각 파일의 타입 예: `contract`, `registry`, `building_register` (files와 같은 순서) |
+
+**예시**
+
+- `files`: contract.pdf, registry.pdf
+- `doc_types`: ["contract","registry"]
+
+### Response
+
+- `200 OK`
+
+```json
+{
+  "uuid": "case_001_uuid",
+  "status": "queued",
+  "message": "요청이 접수되었습니다. 진행 상태는 Redis를 통해 전달됩니다."
+}
+```
+
+- `400 Bad Request` — 입력값 오류
+    - 파일 누락, 파일 개수 오류, 지원하지 않는 확장자, doc_types 길이 불일치
+    - `INVALID_INPUT` (필드 누락/형식 오류)
+    - `UNSUPPORTED_FILE_TYPE` (pdf/png/jpg 외 업로드)
+    - `DOC_TYPES_MISMATCH` (doc_types 길이 불일치)
+
+```json
+{
+  "error": {
+    "code": "INVALID_INPUT",
+    "message": "files는 1개 이상 5개 이하로 업로드해야 합니다."
+  }
+}
+```
+
+- `422 Unprocessable Entity` — 파라미터는 맞지만 의미적으로 처리 불가
+    - 손상된 PDF, 비어있는 파일, 암호화 PDF 등
+
+```json
+{
+  "error": {
+    "code": "UNPROCESSABLE_DOCUMENT",
+    "message": "문서를 처리할 수 없습니다. 파일이 손상되었거나 암호화되어 있을 수 있습니다."
+  }
+}
+```
+
+### GET `/**api/easycontract/{uuid}`
+
+- `{uuid}` 케이스의 최종 결과를 조회한다.
+
+**Path Parameters**
+
+- `uuid`: 쉬운계약서 식별자, String
+
+### Response
+
+- `200 OK`
+
+```json
+Content-Type: text/markdown; charset=utf-8
+```
+
+- `202 Accepted`
+
+```json
+{
+  "uuid": "case_001_uuid",
+  "status": "processing",
+  "message": "처리 중입니다. 완료 후 다시 조회하세요."
+}
+```
+
+- `404 Not Found` — uuid 자체가 존재하지 않음(케이스 없음)
+
+```json
+{
+	"error":{
+		"code":"NOT_FOUND",
+		"message":"해당 uuid의 요청을 찾을 수 없습니다."
+	}
+}
+```
+
+- `500 Accepted`
+
+```json
+{
+  "error": {
+    "code": "failed",
+    "message": "쉬운 계약서 생성 중 오류가 발생하였습니다."
+  }
+}
+```
+
+---
+
+### 5.3. 계약서 질의응답 챗봇
+
+### **POST `/api/chat/{uuid}`**
+
+- `{uuid}`에 해당하는 쉬운계약서를 기반으로 답변을 생성한다.
+- `history`를 함께 보내면 대화 문맥을 고려하여 답변한다.
+
+**Path Parameters**
+
+- `uuid`: 쉬운계약서 식별자, String
+
+### Request
+
+**Headers**
+
+- `Content-Type: application/json`
+
+**Body**
+
+| 필드 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| message.role | string | Y | `"user"` 고정 권장 |
+| message.content | string | Y | 사용자 질문 |
+| history | array | N | 이전 대화 목록(멀티턴 문맥) |
+| history[].role | string | Y | `"user"` 또는 `"ai"` |
+| history[].content | string | Y | 발화 내용 |
+
+**예시**
 
 ```json
 {
@@ -217,16 +327,17 @@ Content-Type: text/markdown; charset=utf-8
 	    "role": "user",
 	    "content": "묵시적 갱신이 무엇인가요?"
 	  },
-	    {
+	  {
 	    "role": "ai",
-	    "content": "묵시적 갱신은 주택 임대차 계약 만료 6개월 전부터 2개월 전까지 임대인과 임차인 양측이 계약 갱신 거절이나 조건 변경 통지를 하지 않으면, 이전과 동일한 조건으로 계약이 자동으로 연장되는 것입니다."
+	    "content": "묵시적 갱신은 ...... 자동으로 연장되는 것입니다."
 	  },
   ]
 }
-
 ```
 
-### Response (succeeded)
+### Response
+
+- `200 OK`
 
 ```json
 {
@@ -234,25 +345,65 @@ Content-Type: text/markdown; charset=utf-8
 }
 ```
 
+- `400 Bad Request` — 입력값 오류
+    - 질문이 비어있음, message 구조가 잘못됨, role 값이 잘못됨 등
+    - `INVALID_INPUT`
+    - `INVALID_ROLE` (role이 user/ai 외)
+    - `CONTENT_TOO_LONG` (질문 길이 제한 초과)
+
+```json
+{
+	"error":{
+		"code":"INVALID_INPUT",
+		"message":"message.content 필드는 비어 있을 수 없습니다."
+	}
+}
+```
+
+- `404 Not Found` — uuid 자체가 존재하지 않음(케이스 없음)
+
+```json
+{
+	"error":{
+		"code":"NOT_FOUND",
+		"message":"해당 uuid의 분석 컨텍스트를 찾을 수 없습니다."
+	}
+}
+```
+
 ---
 
-## 7.4 개인 키워드 기반 체크리스트 생성 요청
+### 5.4. 라이프스타일 키워드 기반 체크리스트
 
-**POST `/api/checklists/jobs`**
+### **POST `/api/checklists`**
+
+- 사용자의 라이프스타일 키워드를 입력받아 체크리스트를 반환한다.
 
 ### Request
+
+**Headers**
+
+- `Content-Type: application/json`
+
+**Body**
+
+| 필드 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| keywords | array(string) | N | 라이프스타일 키워드 목록(자연어 가능) |
 
 ```json
 {
   "keywords": [
-	  "강아지를 키우고 있고 전세로 생각 중이에요.",
+	  "강아지를 키우고 있음",
 	  "대출을 받아야 해서 근저당이 걱정.",
-	  "오래 살 예정이라 갱신도 중요해요.",
+	  "오래 살 예정이라 갱신도 중요해요."
 	]
 }
 ```
 
 ### Response
+
+- `200 OK`
 
 ```json
 {
@@ -267,80 +418,136 @@ Content-Type: text/markdown; charset=utf-8
 }
 ```
 
+- `400 Bad Request` — 입력값 오류
+    - keywords가 배열이 아님, 원소가 문자열이 아님 등
+    - `INVALID_INPUT`
+
+```json
+{
+	"error":{
+		"code":"INVALID_INPUT",
+		"message":"keywords는 문자열 배열이어야 합니다."
+	}
+}
+```
+
 ---
 
-## 8. 입력·출력 스키마(요약)
+## 6. Redis를 활용한 쉬운계약서 생성 진행 상태 공유
 
-### 8.1 문서 분석 요청 스키마
+쉬운계약서 생성 Job의 진행 상태는 다음 두 방식으로 제공한다.
+
+1. **실시간 이벤트**: Redis Pub/Sub으로 즉시 전달
+2. **최신 상태 저장**: Redis에 Job 상태를 저장하여 조회/복구 가능
+
+즉, 구독자가 잠시 중단되어도 **최신 상태를 Redis에서 재동기화**할 수 있다.
+
+---
+
+### 6.1. 채널(Channel) 규칙
+
+- 이벤트 채널: `ai:jobs:{job_id}:events`
+- 상태 저장 키: `ai:jobs:{job_id}:state`
+
+---
+
+### 6.2. Job 상태(Status)
+
+| status | 설명 |
+| --- | --- |
+| queued | 대기 |
+| processing | 처리 중 |
+| succeeded | 성공(완료) |
+| failed | 실패 |
+
+---
+
+### 6.3. Job 단계(stage)
+
+| stage | 설명 |
+| --- | --- |
+| validating | 입력 검증 |
+| extracting_text | PDF 텍스트 추출 |
+| ocr | OCR 수행 |
+| analyzing_contract_start | 계약서 분석 시작 |
+| analyzing_contract_end | 계약서 분석 종료 |
+| analyzing_registry_start | 등기부등본 분석 시작 |
+| analyzing_registry_end | 등기부등본 분석 종료 |
+| analyzing_building_register_start | 건축물대장 분석 시작 |
+| analyzing_building_register_end | 건축물대장 분석 종료 |
+| easy_contract_generating | 쉬운 계약서 생성 |
+
+---
+
+### 6.4. 이벤트 메시지 포맷(JSON) — Pub/Sub
+
+**필드 정의**
 
 | 필드 | 타입 | 필수 | 설명 |
 | --- | --- | --- | --- |
-| case_id | string | Y | 분석 단위 식별자 |
-| documents | array | Y | 분석 대상 문서 목록 |
-| documents[].type | string | Y | `contract` | `registry` | `building_register` |
-| documents[].file_id | string | Y | 파일 저장소 식별자 |
+| uuid | string | Y | 쉬운계약서 분석 UUID |
+| status | string | Y | `queued/processing/succeeded/failed` |
+| stage | string | N | 처리 단계 |
+| timestamp | string | Y | ISO-8601 |
+
+**예시**
+
+```json
+{
+  "uuid": "case_001_uuid",
+  "status": "processing",
+  "stage": "analyzing_contract_start",
+  "timestamp": "2026-01-07T10:22:40+09:00"
+}
+```
 
 ---
 
-## 9. 오류 처리 정책
+### 6.5. 상태 저장 스키마 — Redis HASH
 
-### 9.1 요청 단계 오류(HTTP 오류)
+**Key**
+
+- `ai:jobs:{job_id}:state`
+
+**Type**
+
+- HASH
+
+**Fields**
+
+| 필드 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| uuid | string | Y | 쉬운계약서 분석 UUID |
+| status | string | Y | `queued/processing/succeeded/failed` |
+| stage | string | N | 현재 단계 |
+| updated_at | string | Y | 마지막 업데이트 시각 |
+| error_code | string | N | 실패 시 오류 코드 |
+
+**예시**
+
+```json
+{
+  "uuid": "case_001_uuid",
+  "status": "processing",
+  "stage": "analyzing_contract_start",
+  "updated_at": "2026-01-07T10:24:10+09:00"
+}
+```
+
+---
+
+## 7. 공통 오류 처리
 
 | HTTP | code | 설명 |
 | --- | --- | --- |
-| 400 | INVALID_INPUT | 요청 형식 오류 |
+| 400 | INVALID_INPUT | 요청 형식/파라미터 오류 |
 | 401 | UNAUTHORIZED | 인증 실패 |
 | 403 | FORBIDDEN | 권한 없음 |
-| 404 | NOT_FOUND | 리소스 없음 |
-
-### 9.2 처리 단계 오류(Job 실패)
-
-- `status = failed` 로 반환하며 `failure` 또는 `error` 필드 포함
-
----
-
-## 10. 파이프라인 단계 정의
-
-- validating
-- fetching_files
-- extracting_text *(PDF 텍스트 레이어 추출)*
-- ocr *(필요 시에만 / 이미지는 항상)*
-- chunking
-- embedding
-- indexing
-- analyzing *(RAG 기반 LLM 분석 및 구조화)*
-- finalizing
-
----
-
-## 11. 주요 오류 코드
-
-| error_code | 설명 | retryable |
-| --- | --- | --- |
-| FILE_FETCH_FAILED | 파일 조회 실패 | 원인에 따라 |
-| OCR_FAILED | OCR 처리 실패 | true |
-| OCR_PROVIDER_TIMEOUT | OCR 시간 초과 | true |
-| EMBEDDING_FAILED | 임베딩 실패 | true |
-| VECTOR_DB_WRITE_FAILED | 벡터 DB 저장 실패 | true |
-| LLM_RATE_LIMITED | LLM 호출 제한 | true |
-| LLM_TIMEOUT | LLM 시간 초과 | true |
-| LLM_FAILED | LLM 처리 실패 | true |
-| PIPELINE_FAILED | 기타 오류 | false |
-
----
-
-## 12. 비동기 처리 구조
-
-- Job 메타데이터 저장소: Redis
-- 프로세스: Redis pub/sub
-- 작업 큐: Redis Queue / RabbitMQ / SQS
-- 워커: Model Worker가 큐를 소비하여 파이프라인 실행
-
----
-
-## 13. 인증 및 권한 관리
-
-- 내부 전용 API
-- 인증 방식: Bearer Token 기반 Service-to-Service 인증
-- oauth2.0 jwt
-- Client는 Model API 직접 접근 불가
+| 404 | NOT_FOUND | 리소스 없음(일부 엔드포인트에 한함) |
+| 413 | FILE_TOO_LARGE | 업로드 용량 초과 |
+| 415 | UNSUPPORTED_MEDIA_TYPE | Content-Type 미지원(예: multipart 아님) |
+| 422 | UNPROCESSABLE_DOCUMENT | 문서 파싱/추출 불가(손상/암호화/빈 파일 등) |
+| 429 | RATE_LIMITED | 과도한 요청(레이트 리밋) |
+| 500 | INTERNAL_ERROR | 서버 내부 오류 |
+| 502 | UPSTREAM_ERROR | 외부 OCR/LLM 제공자 오류 |
+| 504 | UPSTREAM_TIMEOUT | 외부 OCR/LLM 시간 초과 |
