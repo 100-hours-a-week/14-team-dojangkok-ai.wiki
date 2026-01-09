@@ -21,27 +21,20 @@ sequenceDiagram
   participant U as Client
   participant B as Backend(Spring)
   participant M as ModelAPI(FastAPI)
-  participant R as Redis(State)
-  participant P as RedisPubSub(Events)
-  participant OCR as OCRProvider
-  participant LLM as LLMProvider
+  participant R as Redis
+  participant OCR as OCR
+  participant LLM as LLM
   participant V as VectorDB
 
-  U->>B: Request easy contract creation
+  U->>B: Request
 
-  B->>M: POST /api/easycontract/{uuid} (file_ids or files)
+  B->>M: Request easy contract creation, chatbot, checklist
   M->>R: Save state = queued
-  M->>P: Publish event (queued)
+  M->>R: Publish event
   M-->>B: 202 Accepted
-
-  par Progress updates
-    B->>P: Subscribe events (ai:jobs:{uuid}:events)
-    P-->>B: stage=extracting_text percent=10
-    P-->>B: stage=ocr percent=30
-    P-->>B: stage=analyzing_contract percent=60
-    P-->>B: stage=easy_contract_generating percent=85
-  end
-
+  
+  B->>R: Subscribe events (ai:jobs:{uuid}:events)
+  R-->>B: state = queued
 
   alt PDF has text layer
     M->>R: Update state stage=extracting_text
@@ -55,16 +48,14 @@ sequenceDiagram
     V-->>M: Retrieved chunks
   end
 
-  M->>LLM: Generate easy contract (Markdown)
-  LLM-->>M: Markdown text
+  M->>LLM: Generate easy contract creation, chatbot, checklist
+  LLM-->>M: easy contract creation, chatbot, checklist text
 
   M->>R: Save result + state = succeeded
-  M->>P: Publish event (succeeded)
+  M->>R: Publish event (succeeded)
 
-  B->>M: GET /api/easycontract/{uuid}
-  M-->>B: 200 Markdown text
-  B-->>U: Display markdown
-
+  M-->>B: Response easy contract creation, chatbot, checklist
+  B-->>U: Display response
 
 ```
 
@@ -134,22 +125,25 @@ sequenceDiagram
 
   U->>B: Easy contract request
   B->>M: POST /api/easycontract/{uuid}
-  M->>R: Save state = queued
+  M->>R: Save status = queued
   M->>R: Publish queued event
   M-->>B: 202 Accepted
 
   B->>R: Subscribe progress events
-  R-->>B: ocr / analyze / generate
 
   M->>O: OCR + LLM processing
+  M->>R: Save status = processing
+  M-->>R: Save stage = ocr / analyze / generate
+  B-->>R: Read stage
   O-->>M: Result
 
-  M->>R: Save state = succeeded
+  M->>R: Save status = succeeded
   M->>R: Publish completed event
 
   B->>M: GET /api/easycontract/{uuid}
   M-->>B: 200 Markdown text
   B-->>U: Display result
+
 ```
 
 ---
@@ -176,6 +170,7 @@ sequenceDiagram
 
   M-->>B: 200 { answer }
   B-->>U: Show answer
+
 ```
 
 ---
@@ -207,6 +202,7 @@ sequenceDiagram
 
   M-->>B: 200 { checklists: [...] }
   B-->>U: Show checklist
+
 ```
 
 ---
