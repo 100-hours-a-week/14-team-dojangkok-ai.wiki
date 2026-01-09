@@ -14,25 +14,60 @@ AI 모델 기능을 서비스 로직과 분리하여 **유지보수성과 확장
 
 본 Model API는 서비스 아키텍처에서 **AI 처리 전담 계층**으로 동작한다.
 
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant U as Client
+  participant B as Backend(Spring)
+  participant M as ModelAPI(FastAPI)
+  participant R as Redis(State)
+  participant P as RedisPubSub(Events)
+  participant OCR as OCRProvider
+  participant LLM as LLMProvider
+  participant V as VectorDB
+
+  U->>B: Request easy contract creation
+
+  B->>M: POST /api/easycontract/{uuid} (file_ids or files)
+  M->>R: Save state = queued
+  M->>P: Publish event (queued)
+  M-->>B: 202 Accepted
+
+  par Progress updates
+    B->>P: Subscribe events (ai:jobs:{uuid}:events)
+    P-->>B: stage=extracting_text percent=10
+    P-->>B: stage=ocr percent=30
+    P-->>B: stage=analyzing_contract percent=60
+    P-->>B: stage=easy_contract_generating percent=85
+  end
+
+
+  alt PDF has text layer
+    M->>R: Update state stage=extracting_text
+  else OCR required
+    M->>OCR: OCR request
+    OCR-->>M: Extracted text
+  end
+
+  opt RAG enabled
+    M->>V: Upsert embeddings / Search context
+    V-->>M: Retrieved chunks
+  end
+
+  M->>LLM: Generate easy contract (Markdown)
+  LLM-->>M: Markdown text
+
+  M->>R: Save result + state = succeeded
+  M->>P: Publish event (succeeded)
+
+  B->>M: GET /api/easycontract/{uuid}
+  M-->>B: 200 Markdown text
+  B-->>U: Display markdown
+
+
 ```
-[Client]
-   │
-   ▼
-[Backend Server]
-   │  - 인증/권한 관리
-   │  - 파일 업로드 및 저장
-   │  - 사용자 요청 처리
-   ▼
-[Model API]
-   │  - OCR 및 텍스트 추출
-   │  - 임베딩 생성 및 RAG 검색
-   │  - LLM 기반 분석 및 생성
-   ▼
-[Backend Server]
-   │
-   ▼
-[Client] (분석 결과 표시)
-```
+
 
 - Client는 Model API를 **직접 호출하지 않는다**.
 - Model API는 AI 처리만 담당하여 서비스 코드와 분리된다.
@@ -62,6 +97,23 @@ V1, V2 기준 (진행 상태 공유 X)
 | --- | --- | --- |
 | POST | `/api/easycontract/{uuid}` | 쉬운계약서 생성 요청 |
 
+```mermaid
+sequenceDiagram
+  autonumber
+  participant U as Client
+  participant B as Backend(Spring)
+  participant M as ModelAPI(FastAPI)
+  participant O as OCR/LLM
+
+  U->>B: Easy contract request
+  B->>M: POST /api/easycontract/{uuid}
+  M->>O: OCR + LLM processing
+  O-->>M: Analysis result
+  M-->>B: 200 Markdown text
+  B-->>U: Display result
+
+```
+
 ---
 
 V3 기준 (진행 상태 공유 O)
@@ -71,6 +123,35 @@ V3 기준 (진행 상태 공유 O)
 | POST | `/api/easycontract/{uuid}` | 쉬운계약서 생성 요청 |
 | GET | `/api/easycontract/{uuid}` | 쉬운계약서 결과 조회 |
 
+```mermaid
+sequenceDiagram
+  autonumber
+  participant U as Client
+  participant B as Backend(Spring)
+  participant M as ModelAPI(FastAPI)
+  participant R as Redis
+  participant O as OCR/LLM
+
+  U->>B: Easy contract request
+  B->>M: POST /api/easycontract/{uuid}
+  M->>R: Save state = queued
+  M->>R: Publish queued event
+  M-->>B: 202 Accepted
+
+  B->>R: Subscribe progress events
+  R-->>B: ocr / analyze / generate
+
+  M->>O: OCR + LLM processing
+  O-->>M: Result
+
+  M->>R: Save state = succeeded
+  M->>R: Publish completed event
+
+  B->>M: GET /api/easycontract/{uuid}
+  M-->>B: 200 Markdown text
+  B-->>U: Display result
+```
+
 ---
 
 ### 4.2 계약서 질의응답 챗봇
@@ -79,6 +160,24 @@ V3 기준 (진행 상태 공유 O)
 | --- | --- | --- |
 | POST | `/api/chat/{uuid}` | 질문/답변 생성 |
 
+```mermaid
+sequenceDiagram
+  autonumber
+  participant U as Client
+  participant B as Backend(Spring)
+  participant M as ModelAPI(FastAPI)
+  participant LLM as LLMProvider
+
+  U->>B: Ask question about contract
+  B->>M: POST /api/chat/{uuid} (message, history)
+
+  M->>LLM: Answer with context
+  LLM-->>M: Answer text
+
+  M-->>B: 200 { answer }
+  B-->>U: Show answer
+```
+
 ---
 
 ### 4.3 라이프스타일 키워드 기반 체크리스트
@@ -86,6 +185,29 @@ V3 기준 (진행 상태 공유 O)
 | Method | Endpoint | 설명 |
 | --- | --- | --- |
 | POST | `/api/checklists` | 체크리스트 생성 요청 |
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant U as Client
+  participant B as Backend(Spring)
+  participant M as ModelAPI(FastAPI)
+  participant LLM as LLMProvider
+
+  U->>B: Request checklist
+  B->>M: POST /api/checklists (keywords optional)
+
+  alt keywords missing or empty
+    M->>M: Build common checklist only
+  else keywords provided
+    M->>LLM: Generate personalized items from keywords
+    LLM-->>M: Personalized checklist items
+    M->>M: Merge common + personalized (dedupe)
+  end
+
+  M-->>B: 200 { checklists: [...] }
+  B-->>U: Show checklist
+```
 
 ---
 
