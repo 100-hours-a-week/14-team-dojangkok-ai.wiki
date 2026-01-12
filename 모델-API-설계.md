@@ -14,7 +14,6 @@ AI 모델 기능을 서비스 로직과 분리하여 **유지보수성과 확장
 
 본 Model API는 서비스 아키텍처에서 **AI 처리 전담 계층**으로 동작한다.
 
-
 ```mermaid
 sequenceDiagram
   autonumber
@@ -33,7 +32,7 @@ sequenceDiagram
   M->>R: Publish event
   M-->>B: 202 Accepted
   
-  B->>R: Subscribe events (ai:jobs:{uuid}:events)
+  B->>R: Subscribe events (ai:jobs:{id}:events)
   R-->>B: state = queued
 
   alt PDF has text layer
@@ -59,7 +58,6 @@ sequenceDiagram
 
 ```
 
-
 - Client는 Model API를 **직접 호출하지 않는다**.
 - Model API는 AI 처리만 담당하여 서비스 코드와 분리된다.
 - 쉬운계약서 생성 과정에서의 진행 상태는 **HTTP API가 아닌 Redis Pub/Sub 이벤트로 전달**된다.
@@ -71,11 +69,12 @@ sequenceDiagram
 
 - 통신 방식: **RESTful API**
 - 처리 방식:
-    - **쉬운계약서**: 동기 처리(v1, v2 기준), 비동기 Job 기반(v3)
-    - **챗봇** : 스트리밍, 일부 비동기
-    - **체크리스트**: 동기 처리
+    - **쉬운계약서**
+        - v1, v2: 진행상태 공유 X, 비동기 처리
+        - v3: redis pub/sub 기반 진행상태 공유 O, 비동기 처리
+    - **챗봇** : 스트리밍
+    - **체크리스트**: 비동기 처리
 - 데이터 형식: **JSON**
-- 쉬운 계약서 생성 시 진행 상태는 Redis를 활용하여 백엔드와 공유(v3 기준)
 
 ---
 
@@ -85,9 +84,17 @@ sequenceDiagram
 
 V1, V2 기준 (진행 상태 공유 X)
 
+Backend(Spring) → ModelAPI(FastAPI)
+
 | Method | Endpoint | 설명 |
 | --- | --- | --- |
-| POST | `/api/easycontract/{uuid}` | 쉬운계약서 생성 요청 |
+| POST | `/api/easycontract/{id}` | 쉬운계약서 생성 요청 |
+
+ModelAPI(FastAPI) → Backend(Spring)
+
+| Method | Endpoint | 설명 |
+| --- | --- | --- |
+| POST | `/api/easycontract/{id}` | 쉬운계약서 결과 전달 |
 
 ```mermaid
 sequenceDiagram
@@ -98,10 +105,14 @@ sequenceDiagram
   participant O as OCR/LLM
 
   U->>B: Easy contract request
-  B->>M: POST /api/easycontract/{uuid}
+  B->>M: POST /api/easycontract/{id}
+  M-->>B: 202 Accepted
+  
   M->>O: OCR + LLM processing
   O-->>M: Analysis result
-  M-->>B: 200 Markdown text
+  
+  M->>B: POST /api/easycontract/{id}
+  B-->>M: 200 OK
   B-->>U: Display result
 
 ```
@@ -110,10 +121,17 @@ sequenceDiagram
 
 V3 기준 (진행 상태 공유 O)
 
+Backend(Spring) → ModelAPI(FastAPI)
+
 | Method | Endpoint | 설명 |
 | --- | --- | --- |
-| POST | `/api/easycontract/{uuid}` | 쉬운계약서 생성 요청 |
-| GET | `/api/easycontract/{uuid}` | 쉬운계약서 결과 조회 |
+| POST | `/api/easycontract/{id}` | 쉬운계약서 생성 요청 |
+
+ModelAPI(FastAPI) → Backend(Spring)
+
+| Method | Endpoint | 설명 |
+| --- | --- | --- |
+| POST | `/api/easycontract/{id}` | 쉬운계약서 결과 전달 |
 
 ```mermaid
 sequenceDiagram
@@ -125,7 +143,7 @@ sequenceDiagram
   participant O as OCR/LLM
 
   U->>B: Easy contract request
-  B->>M: POST /api/easycontract/{uuid}
+  B->>M: POST /api/easycontract/{id}
   M->>R: Save status = queued
   M->>R: Publish queued event
   M-->>B: 202 Accepted
@@ -134,15 +152,15 @@ sequenceDiagram
 
   M->>O: OCR + LLM processing
   M->>R: Save status = processing
-  M-->>R: Save stage = ocr / analyze / generate
-  B-->>R: Read stage
+  M->>R: Save stage = ocr / analyze / generate
+  B->>R: Read stage
   O-->>M: Result
 
   M->>R: Save status = succeeded
   M->>R: Publish completed event
 
-  B->>M: GET /api/easycontract/{uuid}
-  M-->>B: 200 Markdown text
+  M->>B: POST /api/easycontract/{id}
+  B-->>M: 200 OK
   B-->>U: Display result
 
 ```
@@ -153,7 +171,7 @@ sequenceDiagram
 
 | Method | Endpoint | 설명 |
 | --- | --- | --- |
-| POST | `/api/chat/{uuid}` | 질문/답변 생성 |
+| POST | `/api/chat/{id}` | 질문/답변 생성 |
 
 ```mermaid
 sequenceDiagram
@@ -164,13 +182,23 @@ sequenceDiagram
   participant LLM as LLMProvider
 
   U->>B: Ask question about contract
-  B->>M: POST /api/chat/{uuid} (message, history)
+  B->>M: POST /api/chat/{id} (message, history)
+  M-->>B: HTTP 200 (SSE open)\nevent: meta {model, started_at, request_id}
 
   M->>LLM: Answer with context
-  LLM-->>M: Answer text
+ 
+  loop 생성 청크 반복
+    LLM-->>M: delta text chunk
+    M-->>B: event: chunk\n{index, delta}
+    B-->>U: (중개) chunk 전달\n(클라이언트 표시)
+  end
 
-  M-->>B: 200 { answer }
-  B-->>U: Show answer
+  LLM-->>M: generation complete\n{usage: output_tokens, latency_ms}
+
+  M-->>B: event: done\n{output_tokens, total_latency_ms}
+
+  B->>B: 최종 답변 저장 (assistant message)
+  B-->>U: 완료 상태 / 최종 메시지 확정
 
 ```
 
@@ -178,9 +206,17 @@ sequenceDiagram
 
 ### 4.3 라이프스타일 키워드 기반 체크리스트
 
+Backend(Spring) → ModelAPI(FastAPI)
+
 | Method | Endpoint | 설명 |
 | --- | --- | --- |
 | POST | `/api/checklists` | 체크리스트 생성 요청 |
+
+ModelAPI(FastAPI) → Backend(Spring)
+
+| Method | Endpoint | 설명 |
+| --- | --- | --- |
+| POST | `/api/checklists` | 체크리스트 결과 전달 |
 
 ```mermaid
 sequenceDiagram
@@ -192,6 +228,7 @@ sequenceDiagram
 
   U->>B: Request checklist
   B->>M: POST /api/checklists (keywords optional)
+  M-->>B: 202 Accepted
 
   alt keywords missing or empty
     M->>M: Build common checklist only
@@ -201,7 +238,8 @@ sequenceDiagram
     M->>M: Merge common + personalized (dedupe)
   end
 
-  M-->>B: 200 { checklists: [...] }
+  M->>B: POST /api/checklists
+  B-->>M: 200 OK
   B-->>U: Show checklist
 
 ```
@@ -212,7 +250,7 @@ sequenceDiagram
 
 ### 5.1. 쉬운 계약서 생성(V1, V2 기준)
 
-### **POST** `/api/easycontract/{uuid}`
+### **POST** `/api/easycontract/{id}`
 
 - `{uuid}`에 해당하는 케이스에 대해 업로드된 문서를 기반으로 OCR(필요 시) → LLM 분석 → 쉬운 계약서 마크다운을 생성하여 반환한다.
 - V1/V2에서는 진행 상태 공유 없이 요청 완료 시 최종 결과를 즉시 반환한다.
