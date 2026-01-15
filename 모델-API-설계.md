@@ -2,9 +2,9 @@
 
 주택 임대차 계약 지원 서비스 도장콕에서 사용되는 모델 api를 설계한다. 본 서비스에서 AI를 활용한 기능은 다음과 같다. 
 
-- **쉬운계약서** 생성: OCR → 임베딩(RAG) → LLM
-- 계약서에 대한 질의응답 **챗봇**: 임베딩(RAG) → LLM
-- 라이프스타일 키워드 기반 계약 **체크리스트** 생성: 임베딩(RAG) → LLM
+- **쉬운계약서** 생성: OCR → RAG → LLM
+- 계약서에 대한 질의응답 **챗봇**: RAG → LLM
+- 라이프스타일 키워드 기반 계약 **체크리스트** 생성: RAG → LLM
 
 AI 모델 기능을 서비스 로직과 분리하여 **유지보수성과 확장성 확보하는 것**을 목표로 하였으며 단순한 모델 호출이 아니라, **AI 기능을 서비스 아키텍처 안에 안정적으로 통합하는 핵심 계층**으로써 설계를 진행하였다.
 
@@ -58,8 +58,9 @@ sequenceDiagram
 
 ```
 
-- Client는 Model API를 **직접 호출하지 않는다**.
+- **Client는 Model API를 직접 호출하지 않고 백엔드서버(spring)에서만 호출하게 한다.**
 - Model API는 AI 처리만 담당하여 서비스 코드와 분리된다.
+- 생성 결과는 백엔드로 Post로 바로 전달한다.
 - 쉬운계약서 생성 과정에서의 진행 상태는 **HTTP API가 아닌 Redis Pub/Sub 이벤트로 전달**된다.
 - Redis에 진행 상태를 저장하여 구독자가 잠시 중단되어도 재동기화가 가능하게 한다.
 
@@ -68,7 +69,7 @@ sequenceDiagram
 ## 3. API 설계 개요
 
 - 통신 방식: **RESTful API**
-- 처리 방식:
+- 처리 방식
     - **쉬운계약서**
         - v1, v2: 진행상태 공유 X, 비동기 처리
         - v3: redis pub/sub 기반 진행상태 공유 O, 비동기 처리
@@ -82,8 +83,6 @@ sequenceDiagram
 
 ### 4.1 쉬운 계약서 생성
 
-V1, V2 기준 (진행 상태 공유 X)
-
 Backend(Spring) → ModelAPI(FastAPI)
 
 | Method | Endpoint | 설명 |
@@ -94,7 +93,9 @@ ModelAPI(FastAPI) → Backend(Spring)
 
 | Method | Endpoint | 설명 |
 | --- | --- | --- |
-| POST | `/api/easycontract/{id}` | 쉬운계약서 결과 전달 |
+| POST | `/internal/callbacks/easy-contracts/{id}/complete` | 쉬운계약서 결과 전달 |
+
+V1, V2 기준 (진행 상태 공유 X)
 
 ```mermaid
 sequenceDiagram
@@ -117,21 +118,7 @@ sequenceDiagram
 
 ```
 
----
-
 V3 기준 (진행 상태 공유 O)
-
-Backend(Spring) → ModelAPI(FastAPI)
-
-| Method | Endpoint | 설명 |
-| --- | --- | --- |
-| POST | `/api/easycontract/{id}` | 쉬운계약서 생성 요청 |
-
-ModelAPI(FastAPI) → Backend(Spring)
-
-| Method | Endpoint | 설명 |
-| --- | --- | --- |
-| POST | `/api/easycontract/{id}` | 쉬운계약서 결과 전달 |
 
 ```mermaid
 sequenceDiagram
@@ -210,13 +197,13 @@ Backend(Spring) → ModelAPI(FastAPI)
 
 | Method | Endpoint | 설명 |
 | --- | --- | --- |
-| POST | `/api/checklists` | 체크리스트 생성 요청 |
+| POST | `/api/checklists/{id}` | 체크리스트 생성 요청 |
 
 ModelAPI(FastAPI) → Backend(Spring)
 
 | Method | Endpoint | 설명 |
 | --- | --- | --- |
-| POST | `/api/checklists` | 체크리스트 결과 전달 |
+| POST | `/internal/callbacks/checklists/{id}/complete` | 체크리스트 결과 전달 |
 
 ```mermaid
 sequenceDiagram
@@ -248,94 +235,19 @@ sequenceDiagram
 
 ## 5. API 명세
 
-### 5.1. 쉬운 계약서 생성(V1, V2 기준)
+### 5.1. 쉬운 계약서 생성
+
+### Backend(Spring) → ModelAPI(FastAPI)
 
 ### **POST** `/api/easycontract/{id}`
 
-- `{uuid}`에 해당하는 케이스에 대해 업로드된 문서를 기반으로 OCR(필요 시) → LLM 분석 → 쉬운 계약서 마크다운을 생성하여 반환한다.
-- V1/V2에서는 진행 상태 공유 없이 요청 완료 시 최종 결과를 즉시 반환한다.
+- `{id}`에 해당하는 케이스에 대해 업로드된 문서를 기반으로 OCR → LLM 분석 → 쉬운 계약서 마크다운을 생성하여 반환한다.
+- 진행 상태는 Redis(예: `ai:jobs:{id}:events`)로 발행된다.(v3기준)
+- 최종 결과는 생성 즉시 백엔드서버(spring) `POST /api/easycontract/{id}`로 전송한다.
 
 **Path Parameters**
 
-- `uuid`: 쉬운계약서 식별자, String
-
-### Request
-
-**Headers**
-
-- `Content-Type: multipart/form-data`
-
-**Form Fields**
-
-| 필드 | 타입 | 필수 | 설명 |
-| --- | --- | --- | --- |
-| files | file[] | Y | pdf/png/jpg 최대 5개 |
-| doc_types | string[] | Y | 각 파일의 타입 예: `contract`, `registry` (files와 같은 순서) |
-
-**예시**
-
-- `files`: contract.pdf, registry.pdf
-- `doc_types`: ["contract","registry"]
-
-### Response
-
-- `200 OK`
-
-```json
-Content-Type: text/markdown; charset=utf-8
-```
-
-- `400 Bad Request` — 입력값 오류
-    - 파일 누락, 파일 개수 오류, 지원하지 않는 확장자, doc_types 길이 불일치
-    - `INVALID_INPUT` (필드 누락/형식 오류)
-    - `UNSUPPORTED_FILE_TYPE` (pdf/png/jpg 외 업로드)
-    - `DOC_TYPES_MISMATCH` (doc_types 길이 불일치)
-
-```json
-{
-  "error": {
-    "code": "INVALID_INPUT",
-    "message": "files는 1개 이상 5개 이하로 업로드해야 합니다."
-  }
-}
-```
-
-- `422 Unprocessable Entity` — 파라미터는 맞지만 의미적으로 처리 불가
-    - 손상된 PDF, 비어있는 파일, 암호화 PDF 등
-
-```json
-{
-  "error": {
-    "code": "UNPROCESSABLE_DOCUMENT",
-    "message": "문서를 처리할 수 없습니다. 파일이 손상되었거나 암호화되어 있을 수 있습니다."
-  }
-}
-```
-
-- `500 Accepted`
-
-```json
-{
-  "error": {
-    "code": "failed",
-    "message": "쉬운 계약서 생성 중 오류가 발생하였습니다."
-  }
-}
-```
-
----
-
-### 5.2. 쉬운 계약서 생성(V3 기준)
-
-### **POST** `/api/easycontract/{uuid}`
-
-- `{uuid}` 케이스에 대해 분석 작업을 시작한다.
-- 진행 상태는 Redis(예: `ai:jobs:{uuid}:events`)로 발행된다.
-- 최종 결과는 `GET /api/easycontract/{uuid}`로 조회한다.
-
-**Path Parameters**
-
-- `uuid`: 쉬운계약서 식별자, String
+- `id`: 쉬운계약서 식별자, int
 
 ### Request
 
@@ -357,13 +269,13 @@ Content-Type: text/markdown; charset=utf-8
 
 ### Response
 
-- `200 OK`
+- `202 OK`
 
 ```json
 {
-  "uuid": "case_001_uuid",
+  "id": "case_001_id",
   "status": "queued",
-  "message": "요청이 접수되었습니다. 진행 상태는 Redis를 통해 전달됩니다."
+  "message": "요청이 접수되었습니다."
 }
 ```
 
@@ -382,7 +294,36 @@ Content-Type: text/markdown; charset=utf-8
 }
 ```
 
-- `422 Unprocessable Entity` — 파라미터는 맞지만 의미적으로 처리 불가
+- `404 Not Found` — id 자체가 존재하지 않음(케이스 없음)
+
+```json
+{
+	"error":{
+		"code":"NOT_FOUND",
+		"message":"해당 id의 요청을 찾을 수 없습니다."
+	}
+}
+```
+
+### ModelAPI(FastAPI) → Backend(Spring)
+
+### POST `/internal/callbacks/easy-contracts/{id}/complete`
+
+- `{id}` 케이스의 쉬운계약서 생성 결과를 전송한다.
+
+**Path Parameters**
+
+- `id`: 쉬운계약서 식별자, int
+
+### Request
+
+- 쉬운계약서 생성 성공
+
+```json
+Content-Type: text/markdown; charset=utf-8
+```
+
+- 처리할 수 없는 파일로 인한 오류
     - 손상된 PDF, 비어있는 파일, 암호화 PDF 등
 
 ```json
@@ -394,44 +335,7 @@ Content-Type: text/markdown; charset=utf-8
 }
 ```
 
-### GET `/api/easycontract/{uuid}`
-
-- `{uuid}` 케이스의 최종 결과를 조회한다.
-
-**Path Parameters**
-
-- `uuid`: 쉬운계약서 식별자, String
-
-### Response
-
-- `200 OK`
-
-```json
-Content-Type: text/markdown; charset=utf-8
-```
-
-- `202 Accepted`
-
-```json
-{
-  "uuid": "case_001_uuid",
-  "status": "processing",
-  "message": "처리 중입니다. 완료 후 다시 조회하세요."
-}
-```
-
-- `404 Not Found` — uuid 자체가 존재하지 않음(케이스 없음)
-
-```json
-{
-	"error":{
-		"code":"NOT_FOUND",
-		"message":"해당 uuid의 요청을 찾을 수 없습니다."
-	}
-}
-```
-
-- `500 Accepted`
+- 쉬운 계약서 생성 과정에서의 오류 발생
 
 ```json
 {
@@ -442,18 +346,40 @@ Content-Type: text/markdown; charset=utf-8
 }
 ```
 
+### Response
+
+- `200 OK`
+
+```json
+{
+  "id": "case_001_id",
+  "message": "쉬운 계약서 결과 수신완료하였습니다."
+}
+```
+
+- `400 Bad Request`
+
+```json
+{
+  "id": "case_001_id",
+  "message": "쉬운 계약서 결과를 찾을 수 없습니다."
+}
+```
+
 ---
 
-### 5.3. 계약서 질의응답 챗봇
+### 5.2. 계약서 질의응답 챗봇
 
-### **POST `/api/chat/{uuid}`**
+### **POST `/api/chat/{id}`**
 
-- `{uuid}`에 해당하는 쉬운계약서를 기반으로 답변을 생성한다.
-- `history`를 함께 보내면 대화 문맥을 고려하여 답변한다.
+- `{id}`에 해당하는 쉬운계약서를 기반으로 답변을 생성한다.
+- `history`를 함께 전달받아 대화 문맥을 고려하여 답변한다.
+- http streaming으로 답변을 전송한다.
+- 백엔드(spring)서버에서는 생성된 청크들을 이어 붙여 최종 답변을 구성한다.
 
 **Path Parameters**
 
-- `uuid`: 쉬운계약서 식별자, String
+- `id`: 쉬운계약서 식별자, int
 
 ### Request
 
@@ -492,16 +418,47 @@ Content-Type: text/markdown; charset=utf-8
 }
 ```
 
-### Response
+### Response(SSE Streaming)
 
 - `200 OK`
-
-```json
-{
-  "answer": "계약서 특약에 중도해지 위약금 문구가 있어 ...",
-}
-```
-
+    
+    **Headers**
+    
+    - `Content-Type: text/event-stream; charset=utf-8`
+    - `Cache-Control: no-cache`
+    - `Connection: keep-alive`
+    
+    **Event**
+    
+    - SSE는 event: + data: 포맷으로 전송한다. data는 JSON 문자열이다.
+    - **`event: meta` (초기 1회)**
+    
+    ```
+    event: meta
+    data: {"request_id":4565}
+    ```
+    
+    - **`event: chunk` (추가로 생성된 텍스트 전송)**
+    
+    ```
+    event: chunk
+    data: {"request_id":4565, "index":0,"delta":"중도 해지의 경우, 계약서에 별도 약정이 없다면 ..."}
+    ```
+    
+    - **`event: done` (마지막 1회)**
+    
+    ```
+    event: done
+    data: {"request_id":4565,"output_tokens":512,"total_latency_ms":2450}
+    ```
+    
+    - **`event: error` (에러 시)**
+    
+    ```
+    event: error
+    data: {"request_id":4565, "code":"MODEL_TIMEOUT","message":"모델 응답 시간이 초과되었습니다."}
+    ```
+    
 - `400 Bad Request` — 입력값 오류
     - 질문이 비어있음, message 구조가 잘못됨, role 값이 잘못됨 등
     - `INVALID_INPUT`
@@ -517,13 +474,13 @@ Content-Type: text/markdown; charset=utf-8
 }
 ```
 
-- `404 Not Found` — uuid 자체가 존재하지 않음(케이스 없음)
+- `404 Not Found` — id 자체가 존재하지 않음(케이스 없음)
 
 ```json
 {
 	"error":{
 		"code":"NOT_FOUND",
-		"message":"해당 uuid의 분석 컨텍스트를 찾을 수 없습니다."
+		"message":"해당 id의 분석 컨텍스트를 찾을 수 없습니다."
 	}
 }
 ```
@@ -532,7 +489,9 @@ Content-Type: text/markdown; charset=utf-8
 
 ### 5.4. 라이프스타일 키워드 기반 체크리스트
 
-### **POST `/api/checklists`**
+### Backend(Spring) → ModelAPI(FastAPI)
+
+### **POST `/api/checklists/{id}`**
 
 - 사용자의 라이프스타일 키워드를 입력받아 체크리스트를 반환한다.
 
@@ -564,14 +523,8 @@ Content-Type: text/markdown; charset=utf-8
 
 ```json
 {
-  "checklists": [
-	  "계약서에 임대인 실명과 주민등록번호 일부가 정확히 기재되어 있는지 확인하세요.", 
-	  "임대차 기간과 입주일이 명확히 기재되어 있는지 확인하세요.", 
-	  "보증금 및 지급일이 명확한지 확인하세요.", 
-	  "반려동물 사육 가능 여부가 특약에 명시되어 있는지 확인하세요.", 
-	  "반려동물로 인한 원상복구 범위가 과도하지 않은지 확인하세요.", 
-	  "등기부등본상 근저당권 설정 여부 확인하세요.",
-  ]
+  "id": "case_001_id",
+  "message": "요청이 접수되었습니다."
 }
 ```
 
@@ -585,6 +538,64 @@ Content-Type: text/markdown; charset=utf-8
 		"code":"INVALID_INPUT",
 		"message":"keywords는 문자열 배열이어야 합니다."
 	}
+}
+```
+
+### ModelAPI(FastAPI) → Backend(Spring)
+
+### POST `/internal/callbacks/checklists/{id}/complete`
+
+- `{id}` 케이스의 쉬운계약서 생성 결과를 전송한다.
+
+**Path Parameters**
+
+- `id`: 쉬운계약서 식별자, int
+
+### Request
+
+- 체크리스트 생성 성공
+
+```json
+{
+  "checklists": [
+	  "계약서에 임대인 실명과 주민등록번호 일부가 정확히 기재되어 있는지 확인하세요.", 
+	  "임대차 기간과 입주일이 명확히 기재되어 있는지 확인하세요.", 
+	  "보증금 및 지급일이 명확한지 확인하세요.", 
+	  "반려동물 사육 가능 여부가 특약에 명시되어 있는지 확인하세요.", 
+	  "반려동물로 인한 원상복구 범위가 과도하지 않은지 확인하세요.", 
+	  "등기부등본상 근저당권 설정 여부 확인하세요.",
+  ]
+}
+```
+
+- 체크리스트 생성 과정에서의 오류 발생
+
+```json
+{
+  "error": {
+    "code": "failed",
+    "message": "체크리스트 생성 중 오류가 발생하였습니다."
+  }
+}
+```
+
+### Response
+
+- `200 OK`
+
+```json
+{
+  "id": "case_001_id",
+  "message": "체크리스트 결과 수신완료하였습니다."
+}
+```
+
+- `400 Bad Request`
+
+```json
+{
+  "id": "case_001_id",
+  "message": "체크리스트 결과를 찾을 수 없습니다."
 }
 ```
 
@@ -642,7 +653,7 @@ Content-Type: text/markdown; charset=utf-8
 
 | 필드 | 타입 | 필수 | 설명 |
 | --- | --- | --- | --- |
-| uuid | string | Y | 쉬운계약서 분석 UUID |
+| id | string | Y | 쉬운계약서 분석 ID |
 | status | string | Y | `queued/processing/succeeded/failed` |
 | stage | string | N | 처리 단계 |
 | timestamp | string | Y | 이벤트 발생 시간 |
@@ -651,7 +662,7 @@ Content-Type: text/markdown; charset=utf-8
 
 ```json
 {
-  "uuid": "case_001_uuid",
+  "id": "case_001_id",
   "status": "processing",
   "stage": "analyzing_contract_start",
   "timestamp": "2026-01-07T10:22:40+09:00"
@@ -674,7 +685,7 @@ Content-Type: text/markdown; charset=utf-8
 
 | 필드 | 타입 | 필수 | 설명 |
 | --- | --- | --- | --- |
-| uuid | string | Y | 쉬운계약서 분석 UUID |
+| id | string | Y | 쉬운계약서 분석 ID |
 | status | string | Y | `queued/processing/succeeded/failed` |
 | stage | string | N | 현재 단계 |
 | updated_at | string | Y | 마지막 업데이트 시각 |
@@ -684,7 +695,7 @@ Content-Type: text/markdown; charset=utf-8
 
 ```json
 {
-  "uuid": "case_001_uuid",
+  "id": "case_001_id",
   "status": "processing",
   "stage": "analyzing_contract_start",
   "updated_at": "2026-01-07T10:24:10+09:00"
