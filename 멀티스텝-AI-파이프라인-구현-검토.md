@@ -28,6 +28,7 @@ graph TD
 ```
 
 ```mermaid
+%%{init: {"themeVariables": {"fontSize": "10px"}}}%%
 graph TD
   U[사용자 문서 업로드<br/>PDF 또는 이미지] --> J[Job 생성 비동기<br/>job id 발급<br/>진행상태 publish]
   J --> S3[원본 저장<br/>처리 완료 후 삭제]
