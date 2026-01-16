@@ -4,7 +4,7 @@
 
 ---
 
-## 2. OCR 처리 시나리오
+## 2. OCR 처리 시나리오 및 다이어그램
 
 1. 사용자가 계약서 이미지(또는 PDF)를 업로드
 2. 백엔드서버(spring)에서 파일을 저장(S3) 및 model api 호출
@@ -12,6 +12,39 @@
 4. 응답(JSON, HTML 태그 포함)을 저장(원본 보관 + 재처리 가능)
 5. HTML → 정규화 텍스트(plain text) 변환
 6. LLM 분석(항목 추출, 요약, 설명 등)
+
+```mermaid
+sequenceDiagram
+    participant C as Client (Web/App)
+    participant B as Backend API (Spring/FastAPI)
+    participant S as Object Storage (S3/GCS)
+    participant D as DB
+    participant O as OCR Adapter Service
+    participant U as Upstage Document Parse API
+    participant L as LLM Analysis Service
+
+    C ->> B: 계약서 업로드
+    B ->> S: 계약서 파일 저장
+
+    B ->> O: 쉬운계약서 생성 요청
+    O ->> O: OCR 필요 여부 검증
+    O ->> U: Document Parse API 호출
+    U -->> O: OCR 결과(JSON, HTML 포함)
+
+    O ->> O: HTML → PlainText 변환\n(표/문단 구조 보존)
+
+    O ->> L: 정제된 텍스트 전달
+    L -->> B: 요약 / 항목추출 / 리스크 분석 결과
+
+    B ->> D: 분석 결과 저장
+    B -->> C: 분석 결과 응답
+
+```
+
+- Backend API: 업로드/권한/저장/비동기 관리
+- OCR Adapter: 외부 API 호출의 단일 책임, 파일검증, 후처리
+- Upstage API: 문서 레이아웃 기반 OCR + HTML 구조화 결과 제공
+- LLM Service: OCR 결과를 기반으로 쉬운계약서 분석 결과 생성
 
 ---
 
@@ -234,67 +267,26 @@ page | CER(raw) | WER(raw) | LineEM(raw) | CER(norm) | WER(norm) | LineEM(norm) 
 Upstage API는 모든 평가지표에서 가장 우수한 성능을 보여, 조항 단위 구조화와 근거 기반 검색이 중요한 본 서비스의 문서 파이프라인에 가장 적합하다고 판단하였다. OCR 정확도 향상을 통해 이후 RAG 검색과 쉬운계약서 생성 단계의 품질을 안정화하고,텍스트 레이어 감지 기반 OCR 스킵 정책과 결합하여 처리 비용과 응답 지연을 동시에 절감할 수 있다.
 
 ---
+## 5. 선택한 통합 방법의 영향
 
-## 5. OCR api 통합 다이어그램
-
-### 5.1. MCP 미도입 아키텍처 — REST 기반 모듈 분리
-
-```mermaid
-sequenceDiagram
-    participant C as Client (Web/App)
-    participant B as Backend API (Spring/FastAPI)
-    participant S as Object Storage (S3/GCS)
-    participant D as DB
-    participant O as OCR Adapter Service
-    participant U as Upstage Document Parse API
-    participant L as LLM Analysis Service
-
-    C ->> B: 계약서 업로드
-    B ->> S: 계약서 파일 저장
-
-    B ->> O: 쉬운계약서 생성 요청
-    O ->> O: OCR 필요 여부 검증
-    O ->> U: Document Parse API 호출
-    U -->> O: OCR 결과(JSON, HTML 포함)
-
-    O ->> O: HTML → PlainText 변환\n(표/문단 구조 보존)
-
-    O ->> L: 정제된 텍스트 전달
-    L -->> B: 요약 / 항목추출 / 리스크 분석 결과
-
-    B ->> D: 분석 결과 저장
-    B -->> C: 분석 결과 응답
-
-```
-
-- Backend API: 업로드/권한/저장/비동기 관리
-- OCR Adapter: 외부 API 호출의 단일 책임, 파일검증, 후처리
-- Upstage API: 문서 레이아웃 기반 OCR + HTML 구조화 결과 제공
-- LLM Service: OCR 결과를 기반으로 쉬운계약서 분석 결과 생성
-
----
-
-## 6. 선택한 통합 방법의 영향
-
-### 6.1. 확장성
+### 5.1. 확장성
 
 - OCR Adapter 패턴으로 외부 API를 캡슐화했기 때문에, Upstage → 다른 OCR 엔진 교체가 비교적 쉬움.
-- 추후 자체 ocr 모델로 교체 가능
 - 저장된 raw JSON을 기반으로 후처리 로직만 개선해도 성능 향상이 가능(재호출 없이 재추출 가능).
 
-### 6.2. 유지보수성
+### 5.2. 유지보수성
 
 - 외부 API 호출(인증/재시도/에러처리)을 단일 모듈로 관리하여 운영 난이도 감소.
 - 모델/패키지 의존성 충돌(FlashAttention, numpy ABI 등) 같은 “로컬 실행 리스크”를 회피.
 
-### 6.3. 비용 효율성
+### 5.3. 비용 효율성
 
 - GPU 인프라를 OCR에 상시 투입하지 않고 API 기반으로 처리 가능.
 - 캐싱/중복 제거로 호출량을 줄여 비용 절감 가능.
-- 다만 API 비용이 트래픽에 비례하므로, 추후 트래픽 증가 시 자체 OCR/VLM 전환을 재검토(하이브리드 전략 가능).
+- 다만 API 비용이 트래픽에 비례하므로, 추후 트래픽 증가 시 자체 OCR/VLM 전환을 재검토
 
 ---
 
-## 7. 결론
+## 6. 결론
 
 OCR 후보군(Google, Naver Clova, Upstage, EasyOCR, Tesseract) 중, **Upstage Document Parse가 CER/WER/LineEM 측면에서 가장 안정적인 성능**을 보였고, 문서 레이아웃을 HTML로 구조화해 제공함으로써 **후속 LLM 분석 품질과 유지보수성**까지 개선할 수 있다. 따라서 쉬운계약서 분석의 OCR 엔진은 **Upstage API**로 확정하며, 외부 호출은 **OCR Adapter 모듈로 분리**하고 재시도/캐싱/장애 대응을 포함한 운영 설계를 적용한다.
