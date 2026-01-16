@@ -5,6 +5,7 @@
 단순 텍스트 추출을 넘어, **LLM이 활용 가능한 구조화된 입력을 안정적으로 생성하기 위한 문서 처리 체인**으로 설계하였다. 
 
 ```mermaid
+%%{init: {"themeVariables": {"fontSize": "9px"}}}%%
 graph TD
   U[사용자 문서 업로드<br/>PDF 또는 이미지] --> J[Job 생성 비동기<br/>job id 발급<br/>진행상태 publish]
   J --> S3[원본 저장<br/>정책에 따라 일정시간 후 삭제]
@@ -27,27 +28,6 @@ graph TD
 
 ```
 
-```mermaid
-%%{init: {"themeVariables": {"fontSize": "10px"}}}%%
-graph TD
-  U[사용자 문서 업로드<br/>PDF 또는 이미지] --> J[Job 생성 비동기<br/>job id 발급<br/>진행상태 publish]
-  J --> S3[원본 저장<br/>처리 완료 후 삭제]
-
-  S3 --> SPLIT[페이지 분할 및 큐잉<br/>페이지 단위 병렬 처리]
-
-  SPLIT --> P1[페이지 처리 워커<br/>텍스트 레이어 감지]
-  P1 -->|텍스트 존재| EXT[텍스트 추출<br/>PDF Text Extract]
-  P1 -->|텍스트 없음| OCR[OCR 수행<br/>Upstage API 호출]
-
-  EXT --> NORM[텍스트 정규화<br/>공백·줄바꿈·인코딩 정리]
-  OCR --> NORM
-
-  NORM --> STR[조항 단위 구조화<br/>• 제n조 인식<br/>• 특약 인식]
-
-  STR --> PROMPT[LLM 프롬프트 구성<br/>계약서 전체 삽입]
-
-```
-
 - 계약서는 스캔본과 텍스트 PDF가 혼재되어 있고 페이지 수가 많아, 단일 OCR 호출 방식만으로는 일관된 품질을 보장하기 어렵다. 이에 따라 분할해 병렬 처리하고, 텍스트 레이어 감지 단계를 통해 불필요한 OCR 호출을 줄여 **처리 지연과 비용을 동시에 절감**하도록 구성하였다.
 - 또한 병합과 정규화 단계를 통해 OCR 결과와 텍스트 추출 결과를 하나의 일관된 포맷으로 통합하고, 조항 단위 구조화와 임베딩 생성을 통해 OCR 결과를 **검색과 생성이 가능한 데이터 자산**으로 전환한다.
 
@@ -56,6 +36,7 @@ graph TD
 **LLM 모델의 경우, 근거 기반 응답 생성을 위한 단계적 처리 구조**로 설계되었다.
 
 ```mermaid
+%%{init: {"themeVariables": {"fontSize": "9px"}}}%%
 graph TD
   U[사용자 입력<br/>• 챗봇 질문<br/>• 체크리스트 키워드<br/>• 쉬운계약서 생성 요청] --> J[Job 생성 비동기<br/>job id 발급<br/>진행상태 publish]
   J --> G1[입력 정규화 및 가드<br/>• 개인정보 탐지<br/>• 문서 범위 확인]
