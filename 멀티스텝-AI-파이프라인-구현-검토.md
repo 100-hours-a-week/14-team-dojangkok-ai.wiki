@@ -89,50 +89,44 @@
 <hr>
 <h1>3. 구현 코드의 일부 또는 의사코드</h1>
 <h3>3-1. OCR 멀티스텝 파이프라인 의사코드</h3>
-<pre><code class="language-python">defrun_ocr_pipeline(업로드_파일):
-# 1. job 생성 및 상태 publish
+<pre><code class="language-python">def run_ocr_pipeline(업로드_파일):
+    # 1. job 생성 및 상태 publish
     job_id = create_job()
-    publish_status(job_id,&quot;started&quot;)
+    publish_status(job_id, "started")
 
-# 2. 원본 저장
+    # 2. 원본 저장
     원본_경로 = save_to_object_storage(업로드_파일)
 
-# 3. 페이지 분할
-    페이지_리스트 = split_to_pages(원본_경로)# PDF면 페이지, 이미지면 단일 페이지
+    # 3. 페이지 분할
+    페이지_리스트 = split_to_pages(원본_경로)  
+    # PDF면 페이지 단위, 이미지면 단일 페이지
 
-# 4. 페이지 단위 병렬 처리
-defprocess_page(페이지):
-if has_text_layer(페이지):# 텍스트 레이어 감지
-return extract_text(페이지)# PDF Text Extract
-else:
-return call_upstage_ocr(페이지)# Upstage API 호출
+    # 4. 페이지 단위 병렬 처리
+    def process_page(페이지):
+        if has_text_layer(페이지):      # 텍스트 레이어 감지
+            return extract_text(페이지) # PDF Text Extract
+        else:
+            return call_upstage_ocr(페이지)  # Upstage API 호출
 
     페이지_텍스트_리스트 = parallel_map(process_page, 페이지_리스트)
 
-# 5. 병합
+    # 5. 병합
     병합_텍스트 = join_pages(페이지_텍스트_리스트)
 
-# 6. 정규화
+    # 6. 정규화
     정규화_텍스트 = normalize_text(병합_텍스트)
 
-# 7. 조항 단위 구조화
+    # 7. 조항 단위 구조화
     조항_구조 = build_clause_structure(정규화_텍스트)
-# 예: 제n조, 특약, 페이지 메타 등
+    # 예: 제n조, 특약, 페이지 메타 등
 
-# 8. 청크 분할
+    # 8. 청크 분할
     청크_리스트 = split_by_clause_boundary(조항_구조)
 
-# 9. 임베딩 생성 및 Vector DB 인덱싱
+    # 9. 임베딩 생성 및 Vector DB 인덱싱
     벡터_리스트 = embed_chunks(청크_리스트)
     index_to_vector_db(벡터_리스트, 청크_리스트)
 
-    publish_status(job_id,&quot;succeeded&quot;)
-return {
-&quot;job id&quot;: job_id,
-&quot;정규화 텍스트&quot;: 정규화_텍스트,
-&quot;조항 구조&quot;: 조항_구조,
-&quot;청크 수&quot;:len(청크_리스트),
-    }
 
 </code></pre>
 <h3>3-2. LLM 멀티스텝 체인 의사코드</h3>
