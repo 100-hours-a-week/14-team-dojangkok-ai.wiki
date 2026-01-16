@@ -20,7 +20,7 @@ graph TD
 
   NORM --> STR[조항 단위 구조화<br/>• 제n조 인식<br/>• 특약 인식]
 
-  STR --> PROMPT[LLM 프롬프트 구성<br/>계약서 전체 삽입]
+  STR --> PROMPT[LLM 프롬프트 구성]
 
 ```
 
