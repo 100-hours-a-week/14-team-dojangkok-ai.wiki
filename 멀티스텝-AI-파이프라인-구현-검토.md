@@ -7,7 +7,7 @@
 ```mermaid
 graph TD
   U[사용자 문서 업로드<br/>PDF 또는 이미지] --> J[Job 생성 비동기<br/>job id 발급<br/>진행상태 publish]
-  J --> S3[원본 저장<br/>정책에 따라 일정시간 후 삭제]
+  J --> S3[원본 저장<br/>처리 완료 후 삭제]
 
   S3 --> SPLIT[페이지 분할 및 큐잉<br/>페이지 단위 병렬 처리]
 
@@ -15,15 +15,12 @@ graph TD
   P1 -->|텍스트 존재| EXT[텍스트 추출<br/>PDF Text Extract]
   P1 -->|텍스트 없음| OCR[OCR 수행<br/>Upstage API 호출]
 
-  EXT --> JOIN[페이지 결과 병합<br/>순서 정렬 및 중복 제거]
-  OCR --> JOIN
+  EXT --> NORM[텍스트 정규화<br/>공백·줄바꿈·인코딩 정리]
+  OCR --> NORM
 
-  JOIN --> NORM[텍스트 정규화<br/>공백 줄바꿈 인코딩 정리]
-  NORM --> STR[조항 단위 구조화<br/>• 제n조 인식<br/>• 특약 인식<br/>• 페이지 및 조항 메타]
-  STR --> CHUNK[청크 분할<br/>조항 경계 우선]
-  CHUNK --> EMB[임베딩 생성]
-  EMB --> VDB[Vector DB 인덱싱]
-  VDB --> DONE[OCR 파이프라인 완료<br/>다음 단계로 전달]
+  NORM --> STR[조항 단위 구조화<br/>• 제n조 인식<br/>• 특약 인식]
+
+  STR --> PROMPT[LLM 프롬프트 구성<br/>계약서 전체 삽입]
 
 ```
 
