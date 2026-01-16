@@ -125,20 +125,17 @@ return call_upstage_ocr(페이지)# Upstage API 호출
 
     페이지_텍스트_리스트 = parallel_map(process_page, 페이지_리스트)
 
-# 5. 병합
-    병합_텍스트 = join_pages(페이지_텍스트_리스트)
-
-# 6. 정규화
+# 5. 정규화
     정규화_텍스트 = normalize_text(병합_텍스트)
 
-# 7. 조항 단위 구조화
+# 6. 조항 단위 구조화
     조항_구조 = build_clause_structure(정규화_텍스트)
 # 예: 제n조, 특약, 페이지 메타 등
 
-# 8. 청크 분할
+# 7. 청크 분할
     청크_리스트 = split_by_clause_boundary(조항_구조)
 
-# 9. 임베딩 생성 및 Vector DB 인덱싱
+# 8. 임베딩 생성 및 Vector DB 인덱싱
     벡터_리스트 = embed_chunks(청크_리스트)
     index_to_vector_db(벡터_리스트, 청크_리스트)
 
