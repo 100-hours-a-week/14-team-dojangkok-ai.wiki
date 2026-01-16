@@ -130,48 +130,51 @@
 
 </code></pre>
 <h3>3-2. LLM 멀티스텝 체인 의사코드</h3>
-<pre><code class="language-python">defrun_llm_chain(사용자_입력, 문서_컨텍스트_키):
+<pre><code class="language-python">def run_llm_chain(사용자_입력, 문서_컨텍스트_키):
     job_id = create_job()
-    publish_status(job_id,&quot;started&quot;)
+    publish_status(job_id, "started")
 
-# 1. 입력 정규화 및 가드
+    # 1. 입력 정규화 및 가드
     clean_input = normalize_user_input(사용자_입력)
-if contains_personal_info(clean_input):
-        publish_status(job_id,&quot;failed&quot;)
-return {&quot;job id&quot;: job_id,&quot;error&quot;:&quot;개인정보 포함&quot;}
 
-# 2. 의도 파악
+    if contains_personal_info(clean_input):
+        publish_status(job_id, "failed")
+        return {"job_id": job_id, "error": "개인정보 포함"}
+
+    # 2. 의도 파악
     intent = classify_intent(clean_input)
     entities = extract_entities(clean_input)
 
-# 3. 검색 질의 재작성
+    # 3. 검색 질의 재작성
     search_query = rewrite_query_prompt(
         user_input=clean_input,
         intent=intent,
         entities=entities
     )
 
-# 4. 근거 검색
+    # 4. 근거 검색
     evidence_list = retrieve_from_vector_db(
         query=search_query,
         context_key=문서_컨텍스트_키,
         top_k=5
     )
 
-# 5. 근거 패키징
-    evidence_pack = pack_evidence(evidence_list)# 조항 단위 묶기, 중복 제거
+    # 5. 근거 패키징
+    evidence_pack = pack_evidence(evidence_list)  
+    # 조항 단위 묶기, 중복 제거
 
-# 6. 생성 및 검증 루프
+    # 6. 생성 및 검증 루프
     draft = generate_answer_prompt(
         user_input=clean_input,
         intent=intent,
         evidence=evidence_pack,
-        output_format=&quot;markdown&quot;# v1
+        output_format="markdown"  # v1
     )
 
     ok, problems = validate_output(draft, intent=intent)
-    retry =0
-while (not ok)and retry &lt;2:
+    retry = 0
+
+    while (not ok) and retry < 2:
         draft = fix_output_prompt(
             user_input=clean_input,
             intent=intent,
@@ -180,17 +183,18 @@ while (not ok)and retry &lt;2:
             problems=problems
         )
         ok, problems = validate_output(draft, intent=intent)
-        retry +=1
+        retry += 1
 
-ifnot ok:
-        publish_status(job_id,&quot;failed&quot;)
-return {&quot;job id&quot;: job_id,&quot;error&quot;:&quot;검증 실패&quot;}
+    if not ok:
+        publish_status(job_id, "failed")
+        return {"job_id": job_id, "error": "검증 실패"}
 
-# 7. 최종 출력 및 저장
-    result = format_output(draft, version=&quot;v1&quot;)# v1 markdown
+    # 7. 최종 출력 및 저장
+    result = format_output(draft, version="v1")  # v1 markdown
     save_result(job_id, result)
-    publish_status(job_id,&quot;succeeded&quot;)
-return {&quot;job id&quot;: job_id,&quot;result&quot;: result}
+    publish_status(job_id, "succeeded")
+
+    return {"job_id": job_id, "result": result}
 
 </code></pre>
 <h3>3-3. 프롬프트 구성 예시 1: 검색 질의 재작성</h3>
