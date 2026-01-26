@@ -253,19 +253,34 @@ sequenceDiagram
 
 **Headers**
 
-- `Content-Type: multipart/form-data`
+- `Content-Type: application/json`
 
-**Form Fields**
+**Body(json)**
 
 | 필드 | 타입 | 필수 | 설명 |
-| --- | --- | --- | --- |
-| files | file[] | Y | pdf/png/jpg 최대 5개 |
-| doc_types | string[] | Y | 각 파일의 타입 예: `contract`, `registry`, `building_register` (files와 같은 순서) |
+|-- | -- | -- | -- |
+| files | object[] | Y | 파일 메타데이터 배열 (최대 5개) |
+| files[].url | string | Y | S3 presigned URL (pdf/png/jpg) |
+| files[].filename | string | N | 원본 파일명(로그/추적용) |
+| files[].doc_type | string | Y | 문서 타입 예: contract, registry, building_register |
 
-**예시**
+```json
+{
+  "files": [
+    {
+      "url": "https://s3...presigned-url-1",
+      "filename": "contract.pdf",
+      "doc_type": "contract"
+    },
+    {
+      "url": "https://s3...presigned-url-2",
+      "filename": "registry.png",
+      "doc_type": "registry"
+    }
+  ]
+}
 
-- `files`: contract.pdf, registry.pdf
-- `doc_types`: ["contract","registry"]
+```
 
 ### Response
 
@@ -278,6 +293,7 @@ sequenceDiagram
   "message": "요청이 접수되었습니다."
 }
 ```
+
 
 - `400 Bad Request` — 입력값 오류
     - 파일 누락, 파일 개수 오류, 지원하지 않는 확장자, doc_types 길이 불일치
