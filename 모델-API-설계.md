@@ -288,7 +288,7 @@ sequenceDiagram
 
 ```json
 {
-  "id": "case_001_id",
+  "id": 1,
   "status": "queued",
   "message": "요청이 접수되었습니다."
 }
@@ -368,7 +368,7 @@ Content-Type: text/markdown; charset=utf-8
 
 ```json
 {
-  "id": "case_001_id",
+  "id": 1,
   "message": "쉬운 계약서 결과 수신완료하였습니다."
 }
 ```
@@ -377,7 +377,7 @@ Content-Type: text/markdown; charset=utf-8
 
 ```json
 {
-  "id": "case_001_id",
+  "id": 1,
   "message": "쉬운 계약서 결과를 찾을 수 없습니다."
 }
 ```
